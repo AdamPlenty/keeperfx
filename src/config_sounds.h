@@ -327,6 +327,19 @@ extern int g_speech_queue_limit;
 int sound_id_from_text(const char* text);
 
 /**
+ * @brief Resolve a sound name or file path to a sample ID, loading several numbered files if asked.
+ *
+ * A registered name resolves as usual. A file path with count > 1 loads count files whose
+ * trailing number increments (water1.ogg, water2.ogg, ...) at consecutive IDs.
+ * Each distinct file and count pair is loaded once and cached.
+ *
+ * @param text Sound name or file path string
+ * @param count Number of numbered files to load for a file path; 1 loads the file itself
+ * @return ID of the first sample, or 0 if unresolvable
+ */
+int sound_id_from_text_count(const char* text, int count);
+
+/**
  * @brief NamedField parse function that resolves a sound name, numeric ID, or inline file path.
  *
  * Resolution order:
@@ -340,6 +353,16 @@ int sound_id_from_text(const char* text);
 int64_t value_sound_id(const struct NamedField* named_field, const char* value_text,
                        const struct NamedFieldSet* named_fields_set, int idx,
                        const char* src_str, unsigned char flags);
+
+/**
+ * @brief Count that a sound name brings along for the count field that follows its sound field.
+ *
+ * With 'STRIKE_WALL = 128 3' in sounds.cfg, 'HitWallSound = STRIKE_WALL' equals 'HitWallSound = STRIKE_WALL 3'.
+ * Call it after value_sound_id(), which loads the sound when value_text is a file path.
+ *
+ * @return The count, or 0 if named_field has no count field or value_text is a number or unknown name.
+ */
+int sound_count_for_next_field(const struct NamedField* named_field, const char* value_text);
 
 /**
  * @brief Parses a config text value into a SpeechRef.

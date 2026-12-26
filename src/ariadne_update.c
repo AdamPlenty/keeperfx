@@ -23,6 +23,7 @@
 #include "ariadne_regions.h"
 #include "ariadne_edge.h"
 #include "ariadne_navitree.h"
+#include "thing_physics.h"
 
 #include "game_legacy.h"
 #include "kfx/profiling/KfxProfilingC.h"
@@ -1618,10 +1619,12 @@ static NavColour get_navigation_colour_for_door(long stl_x, long stl_y)
         return colour;
     }
 
+    struct DoorConfigStats *doorst = get_door_model_stats(doortng->model);
     for (PlayerNumber plyr_idx = 0; plyr_idx < PLAYERS_COUNT; plyr_idx++)
     {
         if ((players_are_mutual_allies(plyr_idx,doortng->owner) && doortng->door.is_locked) ||
-            door_is_hidden_to_player(doortng,plyr_idx))
+           (!players_are_mutual_allies(plyr_idx,doortng->owner) && flag_is_set(doorst->model_flags,DoMF_Indestructible)) ||
+           door_is_hidden_to_player(doortng,plyr_idx))
         {
             colour |= 1 << (NAVMAP_OWNERSELECT_BIT + plyr_idx);
         }
@@ -1651,11 +1654,16 @@ static NavColour get_navigation_colour(long stl_x, long stl_y)
     {
         return get_navigation_colour_for_door(stl_x, stl_y);
     }
+    const NavColour wall_colour = (NAVMAP_FLOORHEIGHT_MAX << NAVMAP_FLOORHEIGHT_BIT);
     if ((mapblk->flags & SlbAtFlg_Blocking) != 0)
     {
-        return (NAVMAP_FLOORHEIGHT_MAX << NAVMAP_FLOORHEIGHT_BIT);
+        return wall_colour;
     }
-    return get_navigation_colour_for_cube(stl_x, stl_y);
+    NavColour barrier_colour = get_barrier_navigation_colour_at(stl_x, stl_y);
+    if ((barrier_colour & NAVMAP_OWNERSELECT_MASK) == NAVMAP_OWNERSELECT_MASK) {
+        return wall_colour;
+    }
+    return get_navigation_colour_for_cube(stl_x, stl_y) | barrier_colour;
 }
 
 static void init_navigation_map(void)
@@ -1663,6 +1671,7 @@ static void init_navigation_map(void)
     MapSubtlCoord stl_x;
     MapSubtlCoord stl_y;
     memset(game.navigation_map, 0, sizeof(NavColour)*game.navigation_map_size_x*game.navigation_map_size_y);
+    refresh_barrier_search_margin();
     for (stl_y=0; stl_y < game.navigation_map_size_y; stl_y++)
     {
         for (stl_x=0; stl_x < game.navigation_map_size_x; stl_x++)

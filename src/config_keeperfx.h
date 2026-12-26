@@ -35,7 +35,6 @@ struct GameCampaign;
 
 enum TbFeature {
     Ft_EyeLens      =  0x0001,
-    Ft_HiResVideo   =  0x0002,
     Ft_BigPointer   =  0x0004,
     Ft_HiResCreatr  =  0x0008,
     Ft_AdvAmbSound  =  0x0010,
@@ -163,6 +162,7 @@ TbBool use_relative_mouse_mode(void);
 TbBool pause_music_when_game_paused(void);
 TbBool mute_audio_on_focus_lost(void);
 unsigned char get_parchment_map_fade_turns(void);
+long get_max_sound_voices(void);
 /******************************************************************************/
 const char *get_language_lwrstr(int lang_id);
 /******************************************************************************/

@@ -59,6 +59,7 @@ enum DoorModelFlags {
     DoMF_Secret         = 0x0002,
     DoMF_Thick          = 0x0004,
     DoMF_Midas          = 0x0008,
+    DoMF_Indestructible = 0x0010,
 };
 
 struct TrapConfigStats {
@@ -91,6 +92,7 @@ struct TrapConfigStats {
     HitPoints health;
     int8_t destructible;
     int8_t unstable;
+    uint32_t collision_flags;
     EffectOrEffElModel destroyed_effect;
     short size_xy;
     short size_z;

@@ -40,6 +40,9 @@ TbBool load_toml_file(const char *fname,VALUE *value, unsigned short flags);
 
 // Forward declaration — implemented in config_sounds.c
 int sound_id_from_text(const char* text);
+int sound_id_from_text_count(const char* text, int count);
+// Forward declaration — implemented in sound_manager.cpp
+int sound_manager_get_count(const char* name);
 
 #define KEY_SIZE 64
 
@@ -161,23 +164,24 @@ int sound_id_from_text(const char* text);
     }\
 }
 
-/* Sound array: [<name_or_id>, range]. First element may be int or string. */
+/* Sound array: [<name_or_id>, range]. First element may be int or string.
+ * A name without an array uses the count it has in sounds.cfg. */
 #define CONDITIONAL_ASSIGN_ARR2_SOUND(section,name,field1,field2) \
 {\
     VALUE *val_arr = value_dict_get(section,name);\
     if (value_type(val_arr) == VALUE_ARRAY)\
     {\
         VALUE *v0 = value_array_get(val_arr, 0);\
+        field2 = value_int32(value_array_get(val_arr, 1));\
         if (value_type(v0) == VALUE_STRING)\
-            field1 = sound_id_from_text(value_string(v0));\
+            field1 = sound_id_from_text_count(value_string(v0), field2);\
         else\
             field1 = value_int32(v0);\
-        field2 = value_int32(value_array_get(val_arr, 1));\
     }\
     else if (value_type(val_arr) == VALUE_STRING)\
     {\
         field1 = sound_id_from_text(value_string(val_arr));\
-        field2 = 0;\
+        field2 = sound_manager_get_count(value_string(val_arr));\
     }\
     else if (value_type(val_arr) == VALUE_INT32)\
     {\

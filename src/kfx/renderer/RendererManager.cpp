@@ -9,11 +9,17 @@
 #include "kfx/renderer/ITextRenderer.h"
 #include "kfx/renderer/IUIRenderer.h"
 #include "kfx/renderer/ICursorLayer.h"
+#include "kfx/renderer/RendererFrameCounter.h"
 #include "kfx/renderer/IWorldViewRenderer.h"
 #include "kfx/renderer/ir/WorldCommands.h"
 #include "kfx/lense/LensManager.h"
 #include "kfx/renderer/RendererSettings.h"
+#include "kfx/platform/PlatformManager.h"
+#include "kfx/renderer/opengl/core/GLCaps.h"
+#include "kfx/renderer/opengl/core/GLLog.h"
+#include <cstdio>
 #include <cstring>          // memcpy (s_last_palette_rgb8 buffering)
+#include <string>
 #include "post_inc.h"
 
 static IRenderer*   s_active_renderer = nullptr;
@@ -24,6 +30,7 @@ static unsigned short s_draw_flags = 0;
 
 static unsigned char s_last_palette_rgb8[PALETTE_SIZE];
 static bool          s_have_last_palette = false;
+static std::string   s_init_failure_reason;
 
 // Allocate a backend for the requested type, or nullptr if unknown.
 static IRenderer* create_renderer(RendererType type)
@@ -48,7 +55,13 @@ unsigned int RendererGetRequiredWindowFlags(RendererType type)
         // GL presents can bypass the compositor when the window exactly covers a
         // monitor, and a real display mode change does the same, so GL scales
         // into a composited desktop fullscreen window instead.
-        case RENDERER_OPENGL: return KFX_WF_OPENGL | KFX_WF_KEEP_COMPOSITED | KFX_WF_DESKTOP_FULLSCREEN_ONLY;
+        case RENDERER_OPENGL:
+        {
+            unsigned int flags = KFX_WF_OPENGL | KFX_WF_KEEP_COMPOSITED | KFX_WF_DESKTOP_FULLSCREEN_ONLY;
+            if (GLStartupOptions_Get().debug_context)
+                flags |= KFX_WF_GL_DEBUG;
+            return flags;
+        }
         default:               return 0;
     }
 }
@@ -63,6 +76,7 @@ int RendererInit(RendererType type)
 
     if (s_active_renderer != nullptr)
         RendererShutdown();
+    s_init_failure_reason.clear();
 
     RendererType resolved = RendererResolveType(type);
     IRenderer* rend = create_renderer(resolved);
@@ -74,6 +88,8 @@ int RendererInit(RendererType type)
     if (!rend->Init())
     {
         ERRORLOG("Renderer '%s' failed to initialise", rend->GetName());
+        const char* reason = rend->GetInitFailureReason();
+        s_init_failure_reason = reason ? reason : "";
         delete rend;
         return 0;
     }
@@ -83,6 +99,20 @@ int RendererInit(RendererType type)
         s_active_renderer->SetDisplayPalette(s_last_palette_rgb8);
     SYNCDBG(0, "Renderer backend '%s' active", rend->GetName());
     return 1;
+}
+
+const char* RendererGetInitFailureReason(void)
+{
+    return s_init_failure_reason.empty() ? nullptr : s_init_failure_reason.c_str();
+}
+
+void RendererReportSoftwareFallback(const char* reason)
+{
+    GLERR("OpenGL could not start: %s. Switched to the software renderer.", reason);
+    char message[512];
+    snprintf(message, sizeof(message),
+             "OpenGL could not start on this system (%s). Using the software renderer.", reason);
+    error_dialog(__func__, 1, message);
 }
 
 void RendererShutdown(void)
@@ -136,6 +166,17 @@ void RendererClearScreen(unsigned char colour)
 {
     if (s_active_renderer != nullptr)
         s_active_renderer->ClearScreen(colour);
+}
+
+void RendererWaitIdle(void)
+{
+    if (s_active_renderer != nullptr)
+        s_active_renderer->WaitIdle();
+}
+
+uint64_t RendererCompletedFrame(void)
+{
+    return s_active_renderer != nullptr ? s_active_renderer->CompletedFrame() : RendererFrameCounter_Current();
 }
 
 void RendererPresentFrame(void)
@@ -269,12 +310,6 @@ void RendererApplyPossessionPalette(long step, const unsigned char *main_palette
     }
     LbScreenWaitVbi();
     RendererPaletteSet(palette);
-}
-
-TbResult RendererSetupScreen(TbScreenMode mode, TbScreenCoord width, TbScreenCoord height,
-    unsigned char *palette, short buffers_count, TbBool wscreen_vid)
-{
-    return LbScreenSetup(mode, width, height, palette, buffers_count, wscreen_vid);
 }
 
 TbResult RendererResetScreen(TbBool exiting_application)
@@ -447,12 +482,12 @@ void RendererBeginWorldSpriteCapture(int32_t bucket_idx)
 
 void RendererSubmitKeeperSprite(const struct SpriteScale* scale,
     const unsigned char* data, int src_w, int src_h, int32_t content_h,
-    unsigned int draw_flags, const unsigned char* remap, int32_t sprite_id)
+    unsigned int draw_flags, const unsigned char* remap, uint64_t cache_key)
 {
     IWorldViewRenderer* world = active_world_renderer();
     if (world != nullptr)
         world->SubmitKeeperSprite(scale, data, src_w, src_h,
-                                  content_h, draw_flags, remap, sprite_id);
+                                  content_h, draw_flags, remap, cache_key);
 }
 
 /******************************************************************************/
@@ -478,18 +513,11 @@ int RendererGetCurrentSpriteWantsOutline(void)
     return s_current_sprite_wants_outline;
 }
 
-void RendererClearKeeperSpriteAtlas(void)
+void RendererReleaseLevelAssets(void)
 {
     IWorldViewRenderer* world = active_world_renderer();
     if (world != nullptr)
-        world->ClearKeeperSpriteAtlas();
-}
-
-void RendererPreloadKeeperSpriteAtlas(void)
-{
-    IWorldViewRenderer* world = active_world_renderer();
-    if (world != nullptr)
-        world->PreloadKeeperSpriteAtlas();
+        world->ReleaseLevelAssets();
 }
 
 void RendererUpdateAnimatedTiles(void)
@@ -504,6 +532,17 @@ void RendererSubmitMapFadeStep(TbBool starting, float display_step, float warp_s
 {
     if (s_active_renderer != nullptr)
         s_active_renderer->SubmitMapFadeStep(starting != 0, display_step, warp_scale, ghost_table);
+}
+
+void RendererEndMapFade(void)
+{
+    if (s_active_renderer != nullptr)
+        s_active_renderer->EndMapFade();
+}
+
+TbBool RendererMapFadeUnavailable(void)
+{
+    return (s_active_renderer != nullptr && s_active_renderer->MapFadeUnavailable()) ? 1 : 0;
 }
 
 void RendererBeginOverlayCapture(OverlayCaptureKind kind)

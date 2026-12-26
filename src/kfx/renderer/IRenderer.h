@@ -25,6 +25,8 @@ public:
     virtual bool Init() = 0;
     virtual void Shutdown() = 0;
     virtual const char* GetName() const = 0;
+    /** Plain reason the last Init() failed, safe to show the player. Null if none. */
+    virtual const char* GetInitFailureReason() const { return nullptr; }
     
     virtual void SetDisplayPalette(const unsigned char* rgb8) { (void)rgb8; }
 
@@ -33,6 +35,12 @@ public:
 
     // Present the drawn frame to the window (blit + flip). Default no-op.
     virtual void PresentFrame() {}
+    /** Blocks until the backend has stopped reading game-thread data for the
+     *  frame in flight. Game thread only. */
+    virtual void WaitIdle() {}
+    /** Data last used by a frame numbered below this may be freed; the last drawn
+     *  frame is not below it if it can be drawn again. Game thread only. */
+    virtual uint64_t CompletedFrame() const = 0;
 
     struct BackendCapabilities {
         // True when the backend composites the minimap over the panel artwork
@@ -89,6 +97,10 @@ public:
                                    const unsigned char* ghost_table)
         { (void)starting; (void)display_step; (void)warp_scale; (void)ghost_table; }
     virtual bool MapFadeSupportsNativeResolution() const { return false; }
+    /** The game's map fade has finished; free what it used. */
+    virtual void EndMapFade() {}
+    /** True when the backend can't draw this fade, so the game should skip it. */
+    virtual bool MapFadeUnavailable() const { return false; }
 
     virtual void BeginOverlayCapture(OverlayCaptureKind kind) { (void)kind; }
     virtual void EndOverlayCapture(OverlayCaptureKind kind) { (void)kind; }

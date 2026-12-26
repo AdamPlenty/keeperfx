@@ -32,7 +32,6 @@
 #include "front_network.h"
 #include "frontmenu_ingame_tabs.h"
 #include "frontmenu_ingame_map.h"
-#include "game_heap.h"
 #include "game_legacy.h"
 #include "replay.h"
 #include "game_merge.h"
@@ -58,6 +57,7 @@
 #include "player_data.h"
 #include "player_instances.h"
 #include "player_utils.h"
+#include "thing_physics.h"
 #include "vidfade.h"
 #include "vidmode.h"
 #include "custom_sprites.h"
@@ -66,10 +66,6 @@
 #include "api.h"
 #include "net_resync.h"
 #include "timer.h"
-
-#ifdef FUNCTESTING
-  #include "ftests/ftest.h"
-#endif
 
 #include "post_inc.h"
 
@@ -114,8 +110,18 @@ void reset_script_timers_and_flags(void)
     }
 }
 
+static TbBool hero_player_is_keeper(void)
+{
+    if (replay.load_enable) {
+        PlayerBitFlags keepers = replay.head.players_keeper | replay.head.players_seat;
+        return flag_is_set(keepers, to_flag(PLAYER_GOOD));
+    }
+    return net_lobby_has_hero_seat(get_selected_level_number());
+}
+
 static void init_player_types()
 {
+    TbBool hero_is_keeper = hero_player_is_keeper();
     for (size_t plr_idx = 0; plr_idx < PLAYERS_COUNT; plr_idx++)
     {
         struct PlayerInfo *player;
@@ -123,6 +129,10 @@ static void init_player_types()
         switch (plr_idx)
         {
         case PLAYER_GOOD:
+            if (hero_is_keeper) {
+                player->player_type = PT_Keeper;
+                break;
+            }
             player->allocflags |= PlaF_Allocated;
             player->allocflags |= PlaF_CompCtrl;
             player->player_type = PT_Roaming;
@@ -172,14 +182,9 @@ static TbBool init_level(void)
     game.paused_at_gameturn = false;
     game_flags2 &= (GF2_PERSISTENT_FLAGS | GF2_Timer);
     clear_game();
-    reset_heap_manager();
-    // GL's keeper-sprite atlas caches by draw_idx, stable only within one
-    // sprite-heap generation -- clear it in lockstep with the heap reset
-    // above. No-op on software / before GL is active.
-    RendererClearKeeperSpriteAtlas();
+    RendererReleaseLevelAssets();
     lens_mode = 0;
     reset_lens_failures();
-    setup_heap_manager();
 
     wait_for_all_players();
     init_seeds();
@@ -306,6 +311,7 @@ static void post_init_level(void)
     clear_creature_pool();
     setup_computer_players2();
     load_script(get_loaded_level_number());
+    texture_sets_load_for_level();
     lua_on_game_start();
     init_dungeons_research();
     init_dungeons_essential_position();
@@ -316,6 +322,7 @@ static void post_init_level(void)
     update_dungeons_scores();
     update_dungeon_generation_speeds();
     init_traps();
+    update_navigation_around_all_barriers();
     init_all_creature_states();
     init_keepers_map_exploration();
     SYNCDBG(9,"Finished");
@@ -478,10 +485,6 @@ static CoroutineLoopState startup_network_game_tail(CoroutineLoop *context)
     }
     set_selected_level_number(0);
 
-#ifdef FUNCTESTING
-    set_flag(start_params.functest_flags, FTF_LevelLoaded);
-#endif
-
     return CLS_CONTINUE;
 }
 
@@ -490,7 +493,7 @@ static CoroutineLoopState startup_network_game_tail(CoroutineLoop *context)
 void faststartup_network_game(CoroutineLoop *context)
 {
     SYNCDBG(3,"Starting");
-    reenter_video_mode();
+    game_assets_enter();
     my_player_number = default_loc_player;
     game.game_kind = GKind_LocalGame;
     if (!is_campaign_loaded())
@@ -555,29 +558,20 @@ void clear_complete_game(void)
 
 void init_seeds()
 {
-#if FUNCTESTING
-    if (flag_is_set(start_params.functest_flags, FTF_Enabled))
-    {
-        ftest_srand();
-    }
-    else
-#endif
-    {
-        // Unsynced seeds - these values will be different per-player in multiplayer
-        unsigned long calender_time = (unsigned long)LbTimeSec();
-        game.unsync_random_seed = calender_time * 9007 + 9011;  // Use prime multipliers for different seeds
-        game.sound_random_seed = calender_time * 7919 + 7927;
+    // Unsynced seeds - these values will be different per-player in multiplayer
+    unsigned long calender_time = (unsigned long)LbTimeSec();
+    game.unsync_random_seed = calender_time * 9007 + 9011;  // Use prime multipliers for different seeds
+    game.sound_random_seed = calender_time * 7919 + 7927;
 
-        // If doing -packetload then use the replay's stored seed
-        if ((replay.head.action_seed != 0) && (replay.load_enable == true)) {
-            game.action_random_seed = replay.head.action_seed;
-        } else {
-            game.action_random_seed = calender_time * 9311 + 9319;
-        }
-
-        game.ai_random_seed = game.action_random_seed * 9377 + 9391;
-        game.player_random_seed = game.action_random_seed * 9473 + 9479;
-        
-        initial_replay_seed = game.action_random_seed;
+    // If doing -packetload then use the replay's stored seed
+    if ((replay.head.action_seed != 0) && (replay.load_enable == true)) {
+        game.action_random_seed = replay.head.action_seed;
+    } else {
+        game.action_random_seed = calender_time * 9311 + 9319;
     }
+
+    game.ai_random_seed = game.action_random_seed * 9377 + 9391;
+    game.player_random_seed = game.action_random_seed * 9473 + 9479;
+
+    initial_replay_seed = game.action_random_seed;
 }

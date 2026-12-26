@@ -588,6 +588,7 @@ TbBool thing_is_in_power_hand_list(const struct Thing *thing, PlayerNumber plyr_
 void place_thing_in_limbo(struct Thing *thing)
 {
     remove_thing_from_mapwho(thing);
+    update_navigation_around_barrier(thing);
     if (thing->light_id != 0)
     {
         light_delete_light(thing->light_id);
@@ -602,6 +603,7 @@ void remove_thing_from_limbo(struct Thing *thing)
     thing->alloc_flags &= ~TAlF_IsInLimbo;
     thing->rendering_flags &= ~TRF_Invisible;
     place_thing_in_mapwho(thing);
+    update_navigation_around_barrier(thing);
 }
 
 void draw_power_hand(void)
@@ -741,7 +743,7 @@ void draw_power_hand(void)
                     RendererClearDrawFlags(Lb_SPRITE_REMAP);
                 }
 
-                RendererSubmitKeeperHandSprite(inputpos_x / pixel_size, inputpos_y / pixel_size,
+                RendererSubmitKeeperHandSprite(inputpos_x, inputpos_y,
                         picktng->anim_sprite, 0, picktng->current_frame, scale_ui_value(64*global_hand_scale), RendererGetDrawFlags());
                 RendererSetDrawFlags(observer_watched_cursor_draw_flags());
                 EngineSpriteDrawUsingAlpha = 0;
@@ -749,7 +751,7 @@ void draw_power_hand(void)
             {
                 inputpos_x = cursor_x + scale_ui_value(11*global_hand_scale);
                 inputpos_y = cursor_y + scale_ui_value(56*global_hand_scale);
-                RendererSubmitKeeperHandSprite(inputpos_x / pixel_size, inputpos_y / pixel_size,
+                RendererSubmitKeeperHandSprite(inputpos_x, inputpos_y,
                         picktng->anim_sprite, 0, picktng->current_frame, scale_ui_value(64*global_hand_scale), RendererGetDrawFlags());
             }
             break;
@@ -758,7 +760,7 @@ void draw_power_hand(void)
             {
               inputpos_x = cursor_x + scale_ui_value(11*global_hand_scale);
               inputpos_y = cursor_y + scale_ui_value(56*global_hand_scale);
-              RendererSubmitKeeperHandSprite(inputpos_x / pixel_size, inputpos_y / pixel_size,
+              RendererSubmitKeeperHandSprite(inputpos_x, inputpos_y,
                       picktng->anim_sprite, 0, picktng->current_frame, scale_ui_value(64*global_hand_scale), RendererGetDrawFlags());
               break;
             } else
@@ -771,14 +773,14 @@ void draw_power_hand(void)
                 pickoffs = get_object_picked_up_offset(picktng);
                 inputpos_x = cursor_x + scale_ui_value(pickoffs->delta_x * global_hand_scale);
                 inputpos_y = cursor_y + scale_ui_value(pickoffs->delta_y * global_hand_scale);
-                RendererSubmitKeeperHandSprite(inputpos_x / pixel_size, inputpos_y / pixel_size,
+                RendererSubmitKeeperHandSprite(inputpos_x, inputpos_y,
                         picktng->anim_sprite, 0, picktng->current_frame, scale_ui_value(64 * global_hand_scale), RendererGetDrawFlags());
             }
             break;
         default:
             inputpos_x = cursor_x;
             inputpos_y = cursor_y;
-            RendererSubmitKeeperHandSprite(inputpos_x / pixel_size, inputpos_y / pixel_size,
+            RendererSubmitKeeperHandSprite(inputpos_x, inputpos_y,
                     picktng->anim_sprite, 0, picktng->current_frame, scale_ui_value(64*global_hand_scale), RendererGetDrawFlags());
             break;
         }
@@ -787,14 +789,14 @@ void draw_power_hand(void)
     {
         inputpos_x = cursor_x + scale_ui_value(58*global_hand_scale);
         inputpos_y = cursor_y +  scale_ui_value(6*global_hand_scale);
-        RendererSubmitKeeperHandSprite(inputpos_x / pixel_size, inputpos_y / pixel_size,
+        RendererSubmitKeeperHandSprite(inputpos_x, inputpos_y,
                 thing->anim_sprite, 0, thing->current_frame, scale_ui_value(64*global_hand_scale), RendererGetDrawFlags());
         draw_mini_things_in_hand(cursor_x+scale_ui_value(60*global_hand_scale), cursor_y);
     } else
     {
         inputpos_x = cursor_x + scale_ui_value(60*global_hand_scale);
         inputpos_y = cursor_y + scale_ui_value(40*global_hand_scale);
-        RendererSubmitKeeperHandSprite(inputpos_x / pixel_size, inputpos_y / pixel_size,
+        RendererSubmitKeeperHandSprite(inputpos_x, inputpos_y,
                 thing->anim_sprite, 0, thing->current_frame, scale_ui_value(64*global_hand_scale), RendererGetDrawFlags());
         draw_mini_things_in_hand(cursor_x+scale_ui_value(60*global_hand_scale), cursor_y);
     }
@@ -1016,8 +1018,13 @@ long gold_being_dropped_on_creature(long plyr_idx, NetUserId user, struct Thing 
 
 void set_dropped_thing_position(struct Thing *droptng, const struct Coord3d *dstpos)
 {
-    droptng->mappos.x.val = dstpos->x.val;
-    droptng->mappos.y.val = dstpos->y.val;
+    struct Coord3d pos = *dstpos;
+    pos.z.val = get_floor_height_at(&pos);
+    if (thing_is_creature(droptng) && creature_in_barrier_at(droptng, &pos)) {
+        get_nearest_valid_position_for_creature_at(droptng, &pos);
+    }
+    droptng->mappos.x.val = pos.x.val;
+    droptng->mappos.y.val = pos.y.val;
     int32_t ceiling_height = get_ceiling_height_at(&droptng->mappos);
     int32_t floor_height = get_floor_height_at(&droptng->mappos);
     int32_t fall_dist = ceiling_height - floor_height;
@@ -1518,7 +1525,7 @@ void draw_user_mini_things_in_hand(NetUserId user, long x, long y)
             scrpos_y = scrbase_y + scale_ui_value(14) * irow;
             draw_gui_panel_sprite_left(scrpos_x - 2, scrpos_y + scale_ui_value(shift_y), ps_units_per_px, spr_idx);
         } else
-        if ((thing->class_id == TCls_Object))
+        if (thing->class_id == TCls_Object)
         {
             spr_idx = mini_thing_in_hand_sprite(thing);
             if (irow > 0)
